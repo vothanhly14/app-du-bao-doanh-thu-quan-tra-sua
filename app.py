@@ -1,6 +1,7 @@
 import os
 import pandas as pd
 import numpy as np
+import requests
 from flask import Flask, request, jsonify, render_template
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
@@ -119,6 +120,21 @@ def predict():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+
+@app.route('/api/overpass', methods=['POST'])
+def proxy_overpass():
+    try:
+        query = request.form.get('data') or request.json.get('data')
+        if not query:
+            return jsonify({"error": "No query provided"}), 400
+            
+        url = 'https://overpass-api.de/api/interpreter'
+        headers = {'User-Agent': 'TeaShopApp/1.0'}
+        response = requests.post(url, data={'data': query}, headers=headers, timeout=20)
+        
+        return jsonify(response.json()), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 if __name__ == '__main__':
     app.run(debug=True, host='0.0.0.0', port=5000)
