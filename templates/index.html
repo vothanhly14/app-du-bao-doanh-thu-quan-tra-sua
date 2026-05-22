@@ -383,7 +383,11 @@
                 );
                 out center;`;
 
-                const res = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(overpassQuery)}`);
+                const res = await fetch('https://overpass-api.de/api/interpreter', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: 'data=' + encodeURIComponent(overpassQuery)
+                });
                 if (!res.ok) throw new Error("Overpass API error " + res.status);
                 const data = await res.json();
 
