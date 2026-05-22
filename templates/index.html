@@ -354,8 +354,8 @@
             const lon = selectedCoords.lon;
 
             try {
-                // Query 1: Competitors (cafes, tea shops)
-                const competitorQuery = `[out:json][timeout:15];
+                // Combined Query: Competitors + Location POIs
+                const overpassQuery = `[out:json][timeout:15];
                 (
                   node(around:500,${lat},${lon})[amenity=cafe];
                   node(around:500,${lat},${lon})[shop=tea];
@@ -363,12 +363,7 @@
                   way(around:500,${lat},${lon})[amenity=cafe];
                   way(around:500,${lat},${lon})[shop=tea];
                   way(around:500,${lat},${lon})["cuisine"="bubble_tea"];
-                );
-                out center;`;
-
-                // Query 2: Location type POIs (universities, malls, offices, main roads)
-                const locationQuery = `[out:json][timeout:15];
-                (
+                  
                   node(around:500,${lat},${lon})[amenity=university];
                   way(around:500,${lat},${lon})[amenity=university];
                   relation(around:500,${lat},${lon})[amenity=university];
@@ -388,81 +383,59 @@
                 );
                 out center;`;
 
-                // Run both queries in parallel
-                const [competitorRes, locationRes] = await Promise.all([
-                    fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(competitorQuery)}`),
-                    fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(locationQuery)}`)
-                ]);
+                const res = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(overpassQuery)}`);
+                if (!res.ok) throw new Error("Overpass API error " + res.status);
+                const data = await res.json();
 
-                const competitorData = await competitorRes.json();
-                const locationData = await locationRes.json();
-
-                // ── Process competitors ──
                 let count = 0;
-                const competitorHtml = `<div style="background-color: #f97316; width: 10px; height: 10px; border: 1.5px solid white; border-radius: 50%; box-shadow: 0 0 3px rgba(0,0,0,0.5);"></div>`;
-                const competitorIcon = L.divIcon({
-                    className: 'comp-icon',
-                    html: competitorHtml,
-                    iconSize: [10, 10],
-                    iconAnchor: [5, 5]
-                });
-
-                if (competitorData.elements && competitorData.elements.length > 0) {
-                    competitorData.elements.forEach(el => {
-                        const cLat = el.lat || (el.center && el.center.lat);
-                        const cLon = el.lon || (el.center && el.center.lon);
-                        
-                        if (cLat && cLon) {
-                            count++;
-                            const name = el.tags && el.tags.name ? el.tags.name : 'Cửa hàng đối thủ (Ẩn danh)';
-                            const type = el.tags && el.tags.amenity === 'cafe' ? 'Cà phê' : 'Trà sữa/Trà';
-                            const dist = Math.round(L.latLng(lat, lon).distanceTo([cLat, cLon]));
-
-                            const marker = L.marker([cLat, cLon], { icon: competitorIcon })
-                                .bindPopup(`<b>${name}</b><br/>Loại hình: ${type}<br/>Khoảng cách: ~${dist}m`)
-                                .addTo(map);
-                            
-                            competitorMarkers.push(marker);
-                        }
-                    });
-                }
-
-                const competitorInput = document.getElementById('input_doi_thu');
-                competitorInput.value = count;
-                competitorInput.classList.add('ring-2', 'ring-emerald-400');
-                setTimeout(() => {
-                    competitorInput.classList.remove('ring-2', 'ring-emerald-400');
-                }, 1000);
-
-                // ── Process location type ──
-                let locationType = 'Khu dân cư';
-                let locationDetails = 'Không phát hiện trường học, TTTM hay văn phòng gần đây → Mặc định: Khu dân cư';
-                let detailParts = [];
-
                 let hasUniversity = false, hasOffice = false, hasMall = false, hasMainRoad = false;
                 let closestUni = null, closestMall = null, closestOffice = null, closestRoad = null;
 
-                if (locationData.elements && locationData.elements.length > 0) {
-                    locationData.elements.forEach(el => {
+                const competitorHtml = `<div style="background-color: #f97316; width: 10px; height: 10px; border: 1.5px solid white; border-radius: 50%; box-shadow: 0 0 3px rgba(0,0,0,0.5);"></div>`;
+                const competitorIcon = L.divIcon({ className: 'comp-icon', html: competitorHtml, iconSize: [10, 10], iconAnchor: [5, 5] });
+
+                if (data.elements && data.elements.length > 0) {
+                    data.elements.forEach(el => {
                         const eLat = el.lat || (el.center && el.center.lat);
                         const eLon = el.lon || (el.center && el.center.lon);
-                        const dist = (eLat && eLon) ? Math.round(L.latLng(lat, lon).distanceTo([eLat, eLon])) : 999;
-                        const name = el.tags && el.tags.name ? el.tags.name : '';
+                        if (!eLat || !eLon || !el.tags) return;
+                        
+                        const dist = Math.round(L.latLng(lat, lon).distanceTo([eLat, eLon]));
+                        const name = el.tags.name || '';
 
-                        if (el.tags) {
-                            if (el.tags.amenity === 'university' || el.tags.amenity === 'college') {
-                                hasUniversity = true;
-                                if (!closestUni || dist < closestUni.dist) closestUni = { name, dist };
+                        // 1. Is it a competitor?
+                        const isCafe = el.tags.amenity === 'cafe';
+                        const isTea = el.tags.shop === 'tea' || el.tags.cuisine === 'bubble_tea';
+                        
+                        if (isCafe || isTea) {
+                            if (dist <= 500) {
+                                count++;
+                                const type = isCafe ? 'Cà phê' : 'Trà sữa/Trà';
+                                const cName = name || 'Cửa hàng đối thủ (Ẩn danh)';
+                                const marker = L.marker([eLat, eLon], { icon: competitorIcon })
+                                    .bindPopup(`<b>${cName}</b><br/>Loại hình: ${type}<br/>Khoảng cách: ~${dist}m`)
+                                    .addTo(map);
+                                competitorMarkers.push(marker);
                             }
-                            if (el.tags.shop === 'mall' || el.tags.shop === 'department_store' || el.tags.amenity === 'marketplace') {
-                                hasMall = true;
-                                if (!closestMall || dist < closestMall.dist) closestMall = { name, dist };
-                            }
-                            if (el.tags.office) {
+                        }
+
+                        // 2. Is it a location POI?
+                        if (el.tags.amenity === 'university' || el.tags.amenity === 'college') {
+                            hasUniversity = true;
+                            if (!closestUni || dist < closestUni.dist) closestUni = { name, dist };
+                        }
+                        else if (el.tags.shop === 'mall' || el.tags.shop === 'department_store' || el.tags.amenity === 'marketplace') {
+                            hasMall = true;
+                            if (!closestMall || dist < closestMall.dist) closestMall = { name, dist };
+                        }
+                        else if (el.tags.office) {
+                            if (dist <= 300) {
                                 hasOffice = true;
                                 if (!closestOffice || dist < closestOffice.dist) closestOffice = { name: name || 'Văn phòng', dist };
                             }
-                            if (el.tags.highway === 'primary' || el.tags.highway === 'secondary' || el.tags.highway === 'trunk') {
+                        }
+                        else if (el.tags.highway === 'primary' || el.tags.highway === 'secondary' || el.tags.highway === 'trunk') {
+                            if (dist <= 100) {
                                 hasMainRoad = true;
                                 if (!closestRoad || dist < closestRoad.dist) closestRoad = { name: name || 'Đường lớn', dist };
                             }
@@ -470,7 +443,15 @@
                     });
                 }
 
-                // Priority: TTTM > Đại học > Văn phòng > Đường lớn > Dân cư
+                const competitorInput = document.getElementById('input_doi_thu');
+                competitorInput.value = count;
+                competitorInput.classList.add('ring-2', 'ring-emerald-400');
+                setTimeout(() => competitorInput.classList.remove('ring-2', 'ring-emerald-400'), 1000);
+
+                // ── Process location type ──
+                let locationType = 'Khu dân cư';
+                let locationDetails = 'Không phát hiện trường học, TTTM hay văn phòng gần đây → Mặc định: Khu dân cư';
+                let detailParts = [];
                 if (hasMall) {
                     locationType = 'Gần trung tâm thương mại';
                     detailParts.push(`🏬 ${closestMall.name || 'TTTM'} — cách ~${closestMall.dist}m`);
