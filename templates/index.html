@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dự Báo Doanh Thu Quán Trà Sữa | AI Prediction</title>
+    <meta name="description" content="Ứng dụng dự báo doanh thu quán trà sữa sử dụng hồi quy tuyến tính đa biến với scikit-learn">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <style>
+        * { font-family: 'Inter', sans-serif; }
+        body { background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%); min-height: 100vh; }
+        .glass { background: rgba(255,255,255,0.06); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,0.1); }
+        .glass-input { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #fff; transition: all 0.3s; }
+        .glass-input:focus { border-color: #a78bfa; box-shadow: 0 0 20px rgba(167,139,250,0.3); outline: none; }
+        .glass-input option { background: #1e1b4b; color: #fff; }
+        .btn-predict { background: linear-gradient(135deg, #7c3aed, #a78bfa, #c084fc); background-size: 200% 200%; animation: gradient-shift 3s ease infinite; transition: all 0.3s; }
+        .btn-predict:hover { transform: translateY(-2px); box-shadow: 0 10px 40px rgba(124,58,237,0.4); }
+        .btn-scan { background: linear-gradient(135deg, #059669, #10b981, #34d399); background-size: 200% 200%; animation: gradient-shift 3s ease infinite; }
+        .btn-scan:hover { transform: translateY(-2px); box-shadow: 0 10px 40px rgba(16,185,129,0.4); }
+        @keyframes gradient-shift { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+        @keyframes fade-in { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes pulse-glow { 0%,100% { box-shadow: 0 0 20px rgba(167,139,250,0.2); } 50% { box-shadow: 0 0 40px rgba(167,139,250,0.4); } }
+        .result-card { animation: fade-in 0.6s ease-out; }
+        .animate-in { animation: fade-in 0.5s ease-out; }
+        .glow { animation: pulse-glow 2s ease-in-out infinite; }
+        .hero-gradient { background: linear-gradient(135deg, #c084fc, #a78bfa, #7c3aed); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .stat-value { background: linear-gradient(135deg, #34d399, #6ee7b7); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .loading { display: inline-block; width: 20px; height: 20px; border: 3px solid rgba(255,255,255,0.3); border-radius: 50%; border-top-color: #fff; animation: spin 0.8s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        select.glass-input { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%239ca3af' viewBox='0 0 16 16'%3E%3Cpath d='M8 11L3 6h10l-5 5z'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; }
+        #map { height: 350px; width: 100%; border-radius: 12px; z-index: 10; margin-top: 15px; }
+        .leaflet-popup-content-wrapper { background: #1e1b4b !important; color: #fff !important; border: 1px solid rgba(255,255,255,0.15) !important; font-family: 'Inter', sans-serif; }
+        .leaflet-popup-tip { background: #1e1b4b !important; }
+        .leaflet-bar { border: 1px solid rgba(255,255,255,0.15) !important; }
+        .leaflet-bar a { background-color: #1e1b4b !important; color: white !important; border-bottom: 1px solid rgba(255,255,255,0.1) !important; }
+        .leaflet-bar a:hover { background-color: #312e81 !important; }
+    </style>
+</head>
+<body class="text-white">
+    <!-- Floating orbs -->
+    <div class="fixed inset-0 overflow-hidden pointer-events-none">
+        <div class="absolute top-1/4 left-1/4 w-72 h-72 bg-purple-600/20 rounded-full blur-3xl animate-pulse"></div>
+        <div class="absolute bottom-1/4 right-1/4 w-96 h-96 bg-indigo-600/15 rounded-full blur-3xl animate-pulse" style="animation-delay:1s"></div>
+        <div class="absolute top-1/2 right-1/3 w-64 h-64 bg-violet-500/10 rounded-full blur-3xl animate-pulse" style="animation-delay:2s"></div>
+    </div>
+
+    <div class="relative z-10 max-w-4xl mx-auto px-4 py-8">
+        <!-- Header -->
+        <header class="text-center mb-10 animate-in">
+            <h1 class="text-4xl md:text-5xl font-black mb-3">
+                <span class="hero-gradient">Dự Báo Doanh Thu</span>
+            </h1>
+            <p class="text-lg text-gray-400">Quán Trà Sữa</p>
+            <div class="mt-3 inline-block px-3 py-1 rounded-full text-xs font-medium" style="background:rgba(124,58,237,0.2);color:#c4b5fd;">
+                R² Score: <span id="r2_badge">{{ r2_score }}</span>
+            </div>
+        </header>
+
+        <!-- Map Scanner Section -->
+        <section class="glass rounded-2xl p-6 mb-6 animate-in">
+            <div class="flex items-center gap-2 mb-4">
+                <span class="text-xl">🗺️</span>
+                <h2 class="text-lg font-bold text-emerald-300">Quét Bản Đồ Thực Tế</h2>
+            </div>
+            <p class="text-sm text-gray-400 mb-4">Nhập địa chỉ quán để tự động tìm kiếm vị trí chính xác trên bản đồ và đếm số quán cà phê/trà sữa đối thủ trong bán kính 500m.</p>
+            <div class="relative flex flex-col sm:flex-row gap-3">
+                <div class="relative flex-1">
+                    <input id="address_input" type="text" placeholder="Nhập địa chỉ để gợi ý (VD: 394 Cao Thắng, TP.HCM)..." class="glass-input w-full px-4 py-3 rounded-xl text-sm" autocomplete="off">
+                    <div id="suggestions_box" class="absolute z-[1000] left-0 right-0 mt-1 max-h-60 overflow-y-auto bg-[#1e1b4b] border border-purple-500/30 rounded-xl shadow-2xl hidden">
+                        <!-- Suggestions show here -->
+                    </div>
+                </div>
+                <button onclick="scanCompetitors()" id="btn_scan" class="btn-scan px-6 py-3 rounded-xl font-semibold text-sm text-white whitespace-nowrap transition-all flex items-center justify-center gap-2">
+                    <span id="scan_text">🔍 Quét đối thủ 500m</span>
+                    <span id="scan_loading" class="loading hidden"></span>
+                </button>
+            </div>
+            <div id="scan_status" class="mt-3 text-sm hidden"></div>
+            <!-- Auto-detected location type -->
+            <div id="location_type_box" class="mt-3 hidden">
+                <div class="glass rounded-xl p-4 flex items-start gap-3">
+                    <span class="text-2xl">📍</span>
+                    <div>
+                        <p class="text-sm font-semibold text-purple-300 mb-1">Loại vị trí phát hiện tự động</p>
+                        <p id="location_type_text" class="text-sm text-emerald-300 font-medium"></p>
+                        <p id="location_type_details" class="text-xs text-gray-400 mt-1"></p>
+                    </div>
+                </div>
+            </div>
+            <!-- Hidden input for auto-detected Vi_tri -->
+            <input type="hidden" id="input_vitri" value="Khu dân cư">
+            <!-- Interactive Map -->
+            <div id="map" class="shadow-inner"></div>
+        </section>
+
+        <!-- Prediction Form -->
+        <form id="predictForm" class="glass rounded-2xl p-6 mb-6 animate-in">
+            <div class="flex items-center gap-2 mb-6">
+                <span class="text-xl">📊</span>
+                <h2 class="text-lg font-bold text-purple-300">Thông Tin Quán</h2>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <!-- 1. Giá trung bình -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-300 mb-1.5">💰 Giá trung bình 1 ly (VNĐ)</label>
+                    <input id="input_gia" type="number" min="0" step="1000" placeholder="VD: 35000" required class="glass-input w-full px-4 py-3 rounded-xl text-sm">
+                </div>
+                <!-- 2. Lượng khách -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-300 mb-1.5">👥 Lượng khách / ngày</label>
+                    <input id="input_khach" type="number" min="0" placeholder="VD: 200" required class="glass-input w-full px-4 py-3 rounded-xl text-sm">
+                </div>
+
+                <!-- 4. Có chỗ ngồi -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-300 mb-1.5">🪑 Có chỗ ngồi không?</label>
+                    <select id="input_cho_ngoi" required class="glass-input w-full px-4 py-3 rounded-xl text-sm">
+                        <option value="Có">Có</option>
+                        <option value="Không">Không</option>
+                    </select>
+                </div>
+                <!-- 5. Có delivery -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-300 mb-1.5">🛵 Có delivery không?</label>
+                    <select id="input_delivery" required class="glass-input w-full px-4 py-3 rounded-xl text-sm">
+                        <option value="Có">Có</option>
+                        <option value="Không">Không</option>
+                    </select>
+                </div>
+                <!-- 6. Số nhân viên -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-300 mb-1.5">🧑‍💼 Số nhân viên</label>
+                    <input id="input_nhanvien" type="number" min="1" placeholder="VD: 4" required class="glass-input w-full px-4 py-3 rounded-xl text-sm">
+                </div>
+                <!-- 7. Cho SV ngồi học lâu -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-300 mb-1.5">📚 Cho sinh viên ngồi học lâu?</label>
+                    <select id="input_sv_hoc" required class="glass-input w-full px-4 py-3 rounded-xl text-sm">
+                        <option value="Có">Có</option>
+                        <option value="Không">Không</option>
+                    </select>
+                </div>
+                <!-- 8. Diện tích -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-300 mb-1.5">📐 Diện tích quán (m²)</label>
+                    <input id="input_dientich" type="number" min="1" placeholder="VD: 80" required class="glass-input w-full px-4 py-3 rounded-xl text-sm">
+                </div>
+                <!-- 9. Số đối thủ -->
+                <div class="md:col-span-2">
+                    <label class="block text-sm font-medium text-gray-300 mb-1.5">⚔️ Số đối thủ trong bán kính 500m</label>
+                    <input id="input_doi_thu" type="number" min="0" placeholder="VD: 5 (hoặc dùng Quét Bản Đồ ở trên)" required class="glass-input w-full px-4 py-3 rounded-xl text-sm">
+                </div>
+                <!-- 10. Chọn mô hình AI -->
+                <div class="md:col-span-2">
+                    <label class="block text-sm font-medium text-gray-300 mb-1.5">🧠 Mô hình AI Dự Đoán</label>
+                    <select id="input_model" required class="glass-input w-full px-4 py-3 rounded-xl text-sm">
+                        <option value="rf" selected>Rừng ngẫu nhiên (Random Forest Regressor) - R²: {{ rf_r2 }} (Khuyên dùng)</option>
+                        <option value="lr">Hồi quy tuyến tính (Linear Regression) - R²: {{ lr_r2 }}</option>
+                    </select>
+                </div>
+            </div>
+
+            <button type="submit" id="btn_predict" class="btn-predict w-full mt-6 px-6 py-4 rounded-xl font-bold text-lg text-white flex items-center justify-center gap-2">
+                <span id="predict_text">🚀 Dự Đoán Doanh Thu</span>
+                <span id="predict_loading" class="loading hidden"></span>
+            </button>
+        </form>
+
+        <!-- Results -->
+        <div id="result_section" class="hidden">
+            <div class="glass rounded-2xl p-6 glow result-card">
+                <div class="flex items-center gap-2 mb-6">
+                    <span class="text-xl">✨</span>
+                    <h2 class="text-lg font-bold text-purple-300">Kết Quả Dự Đoán</h2>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
+                    <div class="glass rounded-xl p-5 text-center">
+                        <p class="text-xs text-gray-400 uppercase tracking-wider mb-2">Doanh thu / Ngày</p>
+                        <p id="result_day" class="text-3xl font-black stat-value">—</p>
+                        <p class="text-xs text-gray-500 mt-1">VNĐ</p>
+                    </div>
+                    <div class="glass rounded-xl p-5 text-center">
+                        <p class="text-xs text-gray-400 uppercase tracking-wider mb-2">Doanh thu / Tháng</p>
+                        <p id="result_month" class="text-3xl font-black stat-value">—</p>
+                        <p class="text-xs text-gray-500 mt-1">VNĐ (×30 ngày)</p>
+                    </div>
+                </div>
+                <div class="glass rounded-xl p-4 text-center">
+                    <p class="text-xs text-gray-400 uppercase tracking-wider mb-1">Độ chính xác mô hình (R² Score)</p>
+                    <p id="result_r2" class="text-2xl font-bold text-purple-300">{{ r2_score }}</p>
+                </div>
+            </div>
+        </div>
+
+
+    </div>
+
+    <script>
+        let map, mainMarker, searchCircle;
+        let competitorMarkers = [];
+        let selectedCoords = null;
+
+        // Initialize Map
+        window.addEventListener('DOMContentLoaded', () => {
+            // Default: 394 Cao Thắng, Phường 12, Quận 10, TP.HCM
+            const defaultLat = 10.77665;
+            const defaultLon = 106.67812;
+            
+            map = L.map('map').setView([defaultLat, defaultLon], 15);
+            
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors'
+            }).addTo(map);
+
+            mainMarker = L.marker([defaultLat, defaultLon], { draggable: true }).addTo(map);
+            mainMarker.bindPopup("<b>Vị trí quán của bạn</b><br/>(Kéo thả marker để chọn vị trí chính xác)").openPopup();
+
+            searchCircle = L.circle([defaultLat, defaultLon], {
+                color: '#10b981',
+                fillColor: '#10b981',
+                fillOpacity: 0.1,
+                radius: 500
+            }).addTo(map);
+
+            selectedCoords = { lat: defaultLat, lon: defaultLon };
+
+            mainMarker.on('dragend', function(e) {
+                const position = e.target.getLatLng();
+                selectedCoords = { lat: position.lat, lon: position.lng };
+                searchCircle.setLatLng(position);
+                
+                const statusEl = document.getElementById('scan_status');
+                statusEl.classList.remove('hidden');
+                statusEl.className = 'mt-3 text-sm text-yellow-300';
+                statusEl.textContent = `📍 Vị trí tùy chỉnh: ${position.lat.toFixed(5)}, ${position.lng.toFixed(5)} — Đang tự động quét lại đối thủ...`;
+                
+                scanCompetitors(true);
+            });
+
+            // Set initial address input value
+            document.getElementById('address_input').value = "394 Cao Thắng, Phường 12, Quận 10, Hồ Chí Minh, Việt Nam";
+            
+            // Set input change listeners for real-time predictions
+            const inputs = [
+                'input_gia', 'input_khach', 'input_cho_ngoi', 
+                'input_delivery', 'input_nhanvien', 'input_sv_hoc', 'input_dientich', 
+                'input_doi_thu', 'input_model'
+            ];
+            inputs.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.addEventListener('input', triggerAutoPrediction);
+                    el.addEventListener('change', triggerAutoPrediction);
+                }
+            });
+
+            // Perform initial prediction on page load
+            triggerAutoPrediction();
+        });
+
+        function formatVND(num) {
+            return Math.round(num).toLocaleString('vi-VN');
+        }
+
+        // Suggestions Autocomplete Logic
+        let suggestionTimeout;
+        const addressInput = document.getElementById('address_input');
+        const suggestionsBox = document.getElementById('suggestions_box');
+
+        addressInput.addEventListener('input', function() {
+            clearTimeout(suggestionTimeout);
+            const query = this.value.trim();
+            if (query.length < 3) {
+                suggestionsBox.classList.add('hidden');
+                return;
+            }
+            suggestionTimeout = setTimeout(() => fetchSuggestions(query), 350);
+        });
+
+        document.addEventListener('click', function(e) {
+            if (!addressInput.contains(e.target) && !suggestionsBox.contains(e.target)) {
+                suggestionsBox.classList.add('hidden');
+            }
+        });
+
+        async function fetchSuggestions(query) {
+            try {
+                // Bias to TP.HCM bbox: viewbox=106.35,10.66,106.85,10.96 (bounded=0 allows other VN results)
+                const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&viewbox=106.35,10.66,106.85,10.96&limit=5&q=${encodeURIComponent(query)}`;
+                const res = await fetch(url, {
+                    headers: { 'Accept-Language': 'vi,en-US;q=0.9,en;q=0.8' }
+                });
+                const data = await res.json();
+                
+                suggestionsBox.innerHTML = '';
+                if (!data.length) {
+                    suggestionsBox.classList.add('hidden');
+                    return;
+                }
+
+                data.forEach(item => {
+                    const div = document.createElement('div');
+                    div.className = 'px-4 py-2.5 text-sm text-gray-200 hover:bg-purple-900/50 cursor-pointer border-b border-purple-500/10 transition-colors last:border-b-0';
+                    div.textContent = item.display_name;
+                    div.addEventListener('click', () => {
+                        addressInput.value = item.display_name;
+                        suggestionsBox.classList.add('hidden');
+                        
+                        const lat = parseFloat(item.lat);
+                        const lon = parseFloat(item.lon);
+                        selectedCoords = { lat, lon };
+
+                        map.setView([lat, lon], 16);
+                        mainMarker.setLatLng([lat, lon]);
+                        searchCircle.setLatLng([lat, lon]);
+                        mainMarker.bindPopup(`<b>Vị trí quán của bạn</b><br/>${item.display_name.substring(0, 60)}...`).openPopup();
+                        
+                        scanCompetitors(true);
+                    });
+                    suggestionsBox.appendChild(div);
+                });
+                suggestionsBox.classList.remove('hidden');
+            } catch (err) {
+                console.error('Suggestions error:', err);
+            }
+        }
+
+        async function scanCompetitors(autoTriggered = false) {
+            if (!selectedCoords) {
+                alert('Vui lòng nhập và chọn địa chỉ trước!');
+                return;
+            }
+
+            const btn = document.getElementById('btn_scan');
+            const statusEl = document.getElementById('scan_status');
+            const scanTextEl = document.getElementById('scan_text');
+            const scanLoadingEl = document.getElementById('scan_loading');
+
+            scanTextEl.textContent = 'Đang quét...';
+            scanLoadingEl.classList.remove('hidden');
+            btn.disabled = true;
+            statusEl.classList.remove('hidden');
+            statusEl.className = 'mt-3 text-sm text-yellow-300';
+            statusEl.textContent = '⏳ Đang quét đối thủ & phân tích vị trí...';
+
+            // Clear previous competitor markers
+            competitorMarkers.forEach(m => map.removeLayer(m));
+            competitorMarkers = [];
+
+            const lat = selectedCoords.lat;
+            const lon = selectedCoords.lon;
+
+            try {
+                // Query 1: Competitors (cafes, tea shops)
+                const competitorQuery = `[out:json][timeout:15];
+                (
+                  node(around:500,${lat},${lon})[amenity=cafe];
+                  node(around:500,${lat},${lon})[shop=tea];
+                  node(around:500,${lat},${lon})["cuisine"="bubble_tea"];
+                  way(around:500,${lat},${lon})[amenity=cafe];
+                  way(around:500,${lat},${lon})[shop=tea];
+                  way(around:500,${lat},${lon})["cuisine"="bubble_tea"];
+                );
+                out center;`;
+
+                // Query 2: Location type POIs (universities, malls, offices, main roads)
+                const locationQuery = `[out:json][timeout:15];
+                (
+                  node(around:500,${lat},${lon})[amenity=university];
+                  way(around:500,${lat},${lon})[amenity=university];
+                  relation(around:500,${lat},${lon})[amenity=university];
+                  node(around:500,${lat},${lon})[amenity=college];
+                  way(around:500,${lat},${lon})[amenity=college];
+                  node(around:500,${lat},${lon})[shop=mall];
+                  way(around:500,${lat},${lon})[shop=mall];
+                  node(around:500,${lat},${lon})[shop=department_store];
+                  way(around:500,${lat},${lon})[shop=department_store];
+                  node(around:500,${lat},${lon})[amenity=marketplace];
+                  way(around:500,${lat},${lon})[amenity=marketplace];
+                  node(around:300,${lat},${lon})[office];
+                  way(around:300,${lat},${lon})[office];
+                  way(around:100,${lat},${lon})[highway=primary];
+                  way(around:100,${lat},${lon})[highway=secondary];
+                  way(around:100,${lat},${lon})[highway=trunk];
+                );
+                out center;`;
+
+                // Run both queries in parallel
+                const [competitorRes, locationRes] = await Promise.all([
+                    fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(competitorQuery)}`),
+                    fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(locationQuery)}`)
+                ]);
+
+                const competitorData = await competitorRes.json();
+                const locationData = await locationRes.json();
+
+                // ── Process competitors ──
+                let count = 0;
+                const competitorHtml = `<div style="background-color: #f97316; width: 10px; height: 10px; border: 1.5px solid white; border-radius: 50%; box-shadow: 0 0 3px rgba(0,0,0,0.5);"></div>`;
+                const competitorIcon = L.divIcon({
+                    className: 'comp-icon',
+                    html: competitorHtml,
+                    iconSize: [10, 10],
+                    iconAnchor: [5, 5]
+                });
+
+                if (competitorData.elements && competitorData.elements.length > 0) {
+                    competitorData.elements.forEach(el => {
+                        const cLat = el.lat || (el.center && el.center.lat);
+                        const cLon = el.lon || (el.center && el.center.lon);
+                        
+                        if (cLat && cLon) {
+                            count++;
+                            const name = el.tags && el.tags.name ? el.tags.name : 'Cửa hàng đối thủ (Ẩn danh)';
+                            const type = el.tags && el.tags.amenity === 'cafe' ? 'Cà phê' : 'Trà sữa/Trà';
+                            const dist = Math.round(L.latLng(lat, lon).distanceTo([cLat, cLon]));
+
+                            const marker = L.marker([cLat, cLon], { icon: competitorIcon })
+                                .bindPopup(`<b>${name}</b><br/>Loại hình: ${type}<br/>Khoảng cách: ~${dist}m`)
+                                .addTo(map);
+                            
+                            competitorMarkers.push(marker);
+                        }
+                    });
+                }
+
+                const competitorInput = document.getElementById('input_doi_thu');
+                competitorInput.value = count;
+                competitorInput.classList.add('ring-2', 'ring-emerald-400');
+                setTimeout(() => {
+                    competitorInput.classList.remove('ring-2', 'ring-emerald-400');
+                }, 1000);
+
+                // ── Process location type ──
+                let locationType = 'Khu dân cư';
+                let locationDetails = 'Không phát hiện trường học, TTTM hay văn phòng gần đây → Mặc định: Khu dân cư';
+                let detailParts = [];
+
+                let hasUniversity = false, hasOffice = false, hasMall = false, hasMainRoad = false;
+                let closestUni = null, closestMall = null, closestOffice = null, closestRoad = null;
+
+                if (locationData.elements && locationData.elements.length > 0) {
+                    locationData.elements.forEach(el => {
+                        const eLat = el.lat || (el.center && el.center.lat);
+                        const eLon = el.lon || (el.center && el.center.lon);
+                        const dist = (eLat && eLon) ? Math.round(L.latLng(lat, lon).distanceTo([eLat, eLon])) : 999;
+                        const name = el.tags && el.tags.name ? el.tags.name : '';
+
+                        if (el.tags) {
+                            if (el.tags.amenity === 'university' || el.tags.amenity === 'college') {
+                                hasUniversity = true;
+                                if (!closestUni || dist < closestUni.dist) closestUni = { name, dist };
+                            }
+                            if (el.tags.shop === 'mall' || el.tags.shop === 'department_store' || el.tags.amenity === 'marketplace') {
+                                hasMall = true;
+                                if (!closestMall || dist < closestMall.dist) closestMall = { name, dist };
+                            }
+                            if (el.tags.office) {
+                                hasOffice = true;
+                                if (!closestOffice || dist < closestOffice.dist) closestOffice = { name: name || 'Văn phòng', dist };
+                            }
+                            if (el.tags.highway === 'primary' || el.tags.highway === 'secondary' || el.tags.highway === 'trunk') {
+                                hasMainRoad = true;
+                                if (!closestRoad || dist < closestRoad.dist) closestRoad = { name: name || 'Đường lớn', dist };
+                            }
+                        }
+                    });
+                }
+
+                // Priority: TTTM > Đại học > Văn phòng > Đường lớn > Dân cư
+                if (hasMall) {
+                    locationType = 'Gần trung tâm thương mại';
+                    detailParts.push(`🏬 ${closestMall.name || 'TTTM'} — cách ~${closestMall.dist}m`);
+                } else if (hasUniversity) {
+                    locationType = 'Gần trường đại học';
+                    detailParts.push(`🎓 ${closestUni.name || 'Trường ĐH'} — cách ~${closestUni.dist}m`);
+                } else if (hasOffice) {
+                    locationType = 'Khu văn phòng';
+                    detailParts.push(`🏢 ${closestOffice.name} — cách ~${closestOffice.dist}m`);
+                } else if (hasMainRoad) {
+                    locationType = 'Mặt tiền đường lớn';
+                    detailParts.push(`🛣️ ${closestRoad.name} — cách ~${closestRoad.dist}m`);
+                }
+
+                // Add secondary details
+                if (hasUniversity && locationType !== 'Gần trường đại học') detailParts.push(`🎓 ${closestUni.name || 'Trường ĐH'} — cách ~${closestUni.dist}m`);
+                if (hasMall && locationType !== 'Gần trung tâm thương mại') detailParts.push(`🏬 ${closestMall.name || 'TTTM'} — cách ~${closestMall.dist}m`);
+                if (hasMainRoad && locationType !== 'Mặt tiền đường lớn') detailParts.push(`🛣️ ${closestRoad.name} — cách ~${closestRoad.dist}m`);
+
+                if (detailParts.length > 0) {
+                    locationDetails = detailParts.join(' · ');
+                }
+
+                // Set hidden input and show location box
+                document.getElementById('input_vitri').value = locationType;
+                document.getElementById('location_type_text').textContent = locationType;
+                document.getElementById('location_type_details').textContent = locationDetails;
+                document.getElementById('location_type_box').classList.remove('hidden');
+
+                statusEl.className = 'mt-3 text-sm text-emerald-400';
+                statusEl.textContent = `✅ Tìm thấy ${count} đối thủ trong 500m · Vị trí: ${locationType}`;
+
+                // Instantly update prediction
+                performPrediction();
+            } catch (err) {
+                console.error('Overpass scan error:', err);
+                statusEl.className = 'mt-3 text-sm text-red-400';
+                statusEl.textContent = '❌ Lỗi quét bản đồ. Vui lòng thử lại.';
+            } finally {
+                scanTextEl.textContent = '🔍 Quét đối thủ 500m';
+                scanLoadingEl.classList.add('hidden');
+                btn.disabled = false;
+            }
+        }
+
+        let predictionTimeout;
+        function triggerAutoPrediction() {
+            clearTimeout(predictionTimeout);
+            predictionTimeout = setTimeout(performPrediction, 250);
+        }
+
+        async function performPrediction() {
+            const inputGia = document.getElementById('input_gia').value;
+            const inputKhach = document.getElementById('input_khach').value;
+            const inputViTri = document.getElementById('input_vitri').value;
+            const inputChoNgoi = document.getElementById('input_cho_ngoi').value;
+            const inputDelivery = document.getElementById('input_delivery').value;
+            const inputNhanVien = document.getElementById('input_nhanvien').value;
+            const inputSvHoc = document.getElementById('input_sv_hoc').value;
+            const inputDienTich = document.getElementById('input_dientich').value;
+            const inputDoiThu = document.getElementById('input_doi_thu').value;
+
+            // Stop if required fields are missing
+            if (!inputGia || !inputKhach || !inputViTri || !inputNhanVien || !inputDienTich || inputDoiThu === '') {
+                return;
+            }
+
+            const payload = {
+                Gia_trung_binh_1_ly_VND: parseInt(inputGia),
+                Luong_khach_moi_ngay: parseInt(inputKhach),
+                Vi_tri: inputViTri,
+                Co_cho_ngoi: inputChoNgoi,
+                Co_delivery: inputDelivery,
+                So_nhan_vien: parseInt(inputNhanVien),
+                Cho_sinh_vien_ngoi_hoc_lau: inputSvHoc,
+                Dien_tich_quan_m2: parseInt(inputDienTich),
+                So_doi_thu_trong_ban_kinh_500m: parseInt(inputDoiThu),
+                model_type: document.getElementById('input_model').value
+            };
+
+            try {
+                const res = await fetch('/api/predict', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (data.error) return;
+
+                // Update result display
+                const resultDayEl = document.getElementById('result_day');
+                const resultMonthEl = document.getElementById('result_month');
+
+                resultDayEl.textContent = formatVND(data.doanh_thu_ngay);
+                resultMonthEl.textContent = formatVND(data.doanh_thu_thang);
+                document.getElementById('result_r2').textContent = data.r2_score;
+
+                const badge = document.getElementById('r2_badge');
+                if (badge) badge.textContent = data.r2_score;
+
+                document.getElementById('result_section').classList.remove('hidden');
+            } catch (err) {
+                console.error('Prediction API error:', err);
+            }
+        }
+
+        // Keep form submit handler for traditional behavior
+        document.getElementById('predictForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const btn = document.getElementById('btn_predict');
+            document.getElementById('predict_text').textContent = 'Đang dự đoán...';
+            document.getElementById('predict_loading').classList.remove('hidden');
+            btn.disabled = true;
+
+            await performPrediction();
+
+            document.getElementById('predict_text').textContent = '🚀 Dự Đoán Doanh Thu';
+            document.getElementById('predict_loading').classList.add('hidden');
+            btn.disabled = false;
+
+            document.getElementById('result_section').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+    </script>
+</body>
+</html>
